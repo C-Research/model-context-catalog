@@ -261,7 +261,7 @@ Tools that accept request headers should also call `validate_headers`, which ref
 
 ### `strict_template_safety`
 
-Controls what happens to an `exec:` or `curl:` tool whose command template interpolates a caller-supplied string, list or dict without quoting it. Default: `false`.
+Controls what happens to a tool whose `exec:`/`curl:` command or `transform` template interpolates a caller-supplied string, list or dict without quoting it. Default: `false`.
 
 ```yaml
 strict_template_safety: false

@@ -91,7 +91,7 @@ The `| quote` filter applies [`shlex.quote`](https://docs.python.org/3/library/s
 
 ### Template safety check
 
-Because the command is run through a shell, MCC checks `exec:` and `curl:` templates when a tool loads, and again on `mcc tool reindex`. A `{{ param }}` is flagged when `param` is a `str`, `list` or `dict` and its expression does not go through one of:
+Because the command is run through a shell, MCC checks `exec:` and `curl:` templates, and the [`transform`](yaml-format.md#transform) pipeline of any tool, when a tool loads, and again on `mcc tool reindex`. A `{{ param }}` is flagged when `param` is a `str`, `list` or `dict` and its expression does not go through one of:
 
 | Filter | Use |
 |--------|-----|

@@ -106,15 +106,56 @@ class TestToolLoading:
             _tool(params=[{"name": "q", "type": "str", "override": "const"}])
         assert not caplog.records
 
-    def test_fn_tool_is_skipped(self):
-        fn_tool = ToolModel(
-            name="f",
-            fn="os.path:join",
-            python=None,
-            params=[{"name": "a", "type": "str"}],
-            return_type="str",
+    @staticmethod
+    def _fn_tool(**overrides) -> ToolModel:
+        spec = {
+            "name": "f",
+            "fn": "os.path:join",
+            "params": [{"name": "a", "type": "str"}],
+            "return_type": "str",
+        }
+        return ToolModel(**{**spec, **overrides})
+
+    def test_fn_tool_without_transform_has_nothing_to_check(self):
+        assert self._fn_tool().unsafe_template_messages == []
+
+    def test_raw_param_in_transform_is_flagged(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="mcc"):
+            loaded = _tool(exec="echo {{ q | quote }}", transform="jq -r '.{{ q }}'")
+        [message] = loaded.unsafe_template_messages
+        assert message.startswith("in `transform`:") and "`q`" in message
+        assert any("transform" in r.message for r in caplog.records)
+
+    def test_quoted_transform_passes(self):
+        loaded = _tool(
+            exec="echo {{ q | quote }}", transform="jq -r {{ ('.' ~ q) | quote }}"
         )
-        assert fn_tool.unsafe_template_messages == []
+        assert loaded.unsafe_template_messages == []
+
+    def test_transform_list_is_checked_as_a_pipeline(self):
+        loaded = _tool(
+            exec="echo {{ q | quote }}",
+            transform=["jq -r {{ ('.' ~ q) | quote }}", "grep {{ q }}"],
+        )
+        [message] = loaded.unsafe_template_messages
+        assert "`q`" in message
+
+    def test_fn_tool_transform_is_checked(self):
+        loaded = self._fn_tool(transform="grep {{ a }}")
+        [message] = loaded.unsafe_template_messages
+        assert message.startswith("in `transform`:") and "`a`" in message
+
+    def test_overridden_param_in_transform_is_not_flagged(self):
+        loaded = self._fn_tool(
+            params=[{"name": "a", "type": "str", "override": "const"}],
+            transform="grep {{ a }}",
+        )
+        assert loaded.unsafe_template_messages == []
+
+    def test_strict_mode_refuses_unsafe_transform(self, monkeypatch):
+        monkeypatch.setattr(settings, "STRICT_TEMPLATE_SAFETY", True)
+        with pytest.raises(ValueError, match="transform"):
+            self._fn_tool(transform="grep {{ a }}")
 
     def test_strict_mode_refuses_to_load(self, monkeypatch):
         monkeypatch.setattr(settings, "STRICT_TEMPLATE_SAFETY", True)

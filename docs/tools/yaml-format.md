@@ -147,7 +147,7 @@ Control what environment variables the subprocess receives. See [Environment Var
 ### `transform`
 
 !!! note "Quote values in `exec` and `curl` commands"
-    `exec:` and `curl:` commands run through a shell, so caller-supplied strings, lists and dicts must go through `| quote` or `| urlencode`; MCC warns about (or, with `strict_template_safety`, refuses) templates that don't. See [Template safety check](exec.md#template-safety-check).
+    `exec:` and `curl:` commands, and `transform:` pipelines, run through a shell, so caller-supplied strings, lists and dicts must go through `| quote` or `| urlencode`; MCC warns about (or, with `strict_template_safety`, refuses) templates that don't. See [Template safety check](exec.md#template-safety-check).
 
 Pipe tool output through a shell command before it's returned to the LLM. Use this to strip noise from large HTML, XML, or JSON responses so less content lands in the LLM's context window.
 
@@ -172,7 +172,7 @@ The transform value is Jinja-templated with the same kwargs as the main command:
 tools:
   - name: extract
     curl: "https://example.com/{{ path | urlencode }}"
-    transform: "jq -r '.{{ field }}'"
+    transform: "jq -r {{ ('.' ~ field) | quote }}"
     params:
       - name: path
         type: str
@@ -182,7 +182,7 @@ tools:
         default: data
 ```
 
-Works with both `exec`/`curl` tools and `fn` tools. If the tool call fails, the transform is skipped and the error is returned unchanged. The transform shares the tool's `limits.timeout` budget.
+`transform` is run through a shell like `exec:` commands, so the same quoting rules and [safety check](exec.md#template-safety-check) apply to it. Works with both `exec`/`curl` tools and `fn` tools. If the tool call fails, the transform is skipped and the error is returned unchanged. The transform shares the tool's `limits.timeout` budget.
 
 ---
 
