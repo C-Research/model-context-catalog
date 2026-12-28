@@ -1,10 +1,11 @@
 import logging
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
 
 from mcc.cli.tools import tool
-from mcc.loader import loader
+from mcc.loader import load_file, loader
 from mcc.models import ToolModel
 from mcc.settings import settings
 from mcc.template import unsafe_template_params
@@ -196,3 +197,20 @@ class TestReindexOutput:
         result = CliRunner().invoke(tool, ["reindex"])
         assert result.exit_code != 0
         assert "risky" in result.output and "`q`" in result.output
+
+
+_TOOLSETS = Path(__file__).parent.parent / "toolsets"
+
+
+class TestShippedToolsetsAreSafe:
+    """Regression guard: every toolset MCC ships passes the template safety check."""
+
+    @pytest.mark.parametrize(
+        "path",
+        sorted((_TOOLSETS / "osint").glob("*.yaml"))
+        + sorted((_TOOLSETS / "contrib").glob("*.yaml")),
+        ids=lambda p: f"{p.parent.name}/{p.name}",
+    )
+    def test_no_unsafe_templates(self, path):
+        flagged = {t.name: t.unsafe_template_messages for t in load_file(path)}
+        assert {name: msgs for name, msgs in flagged.items() if msgs} == {}

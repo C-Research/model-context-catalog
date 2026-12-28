@@ -20,7 +20,7 @@ tools:
         description: Maximum number of results to return (default 5).
 
   - name: nominatim_reverse
-    curl: 'https://nominatim.openstreetmap.org/reverse?lat={{ lat }}&lon={{ lon }}&format=json'
+    curl: 'https://nominatim.openstreetmap.org/reverse?lat={{ lat | urlencode }}&lon={{ lon | urlencode }}&format=json'
     example: 'nominatim_reverse(lat="52.5200", lon="13.4050")'
     description: |
       Reverse geocode a latitude/longitude coordinate to a place name and address using Nominatim (OpenStreetMap).
@@ -41,7 +41,7 @@ tools:
     curl: >-
       -X POST
       https://overpass-api.de/api/interpreter
-      --data-urlencode 'data={{ query }}'
+      --data-urlencode {{ ('data=' ~ query) | quote }}
     description: |
       Execute a raw Overpass QL query against the OpenStreetMap Overpass API.
       Returns JSON (or XML if specified in the query) with matching OSM nodes, ways, and relations.

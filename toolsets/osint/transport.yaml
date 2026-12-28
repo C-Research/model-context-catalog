@@ -3,7 +3,7 @@ groups: [osint, transport]
 tools:
   - name: opensky_states
     curl: >-
-      'https://opensky-network.org/api/states/all?lamin={{ lamin }}&lomin={{ lomin }}&lamax={{ lamax }}&lomax={{ lomax }}'
+      'https://opensky-network.org/api/states/all?lamin={{ lamin | urlencode }}&lomin={{ lomin | urlencode }}&lamax={{ lamax | urlencode }}&lomax={{ lomax | urlencode }}'
     example: 'opensky_states(lamin="44.0", lomin="22.0", lamax="52.5", lomax="40.2")'
     description: |
       Retrieve live aircraft transponder states within a geographic bounding box from the OpenSky Network.
@@ -30,7 +30,7 @@ tools:
         description: Maximum longitude of the bounding box in decimal degrees (east boundary).
 
   - name: opensky_aircraft
-    curl: "https://opensky-network.org/api/states/all?icao24={{ icao24 }}"
+    curl: "https://opensky-network.org/api/states/all?icao24={{ icao24 | urlencode }}"
     example: 'opensky_aircraft(icao24="3c6444")'
     description: |
       Look up the current transponder state for a specific aircraft by its ICAO24 hex identifier.

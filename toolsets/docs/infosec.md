@@ -253,7 +253,7 @@ Scan a host, IP address, or CIDR range using [nmap](https://nmap.org). Requires 
 | `target` | str | Yes | — | Host, IP, or CIDR range (e.g. `192.168.1.1`, `10.0.0.0/24`). |
 | `ports` | str | No | common ports | Comma-separated list or range (e.g. `1-1024`). Use `-` for all 65535. |
 | `timing` | str | No | `4` | Timing template 0–5 (0=paranoid, 3=normal, 4=aggressive, 5=insane). |
-| `arguments` | str | No | `-sV` | Extra nmap flags. Use `-O` for OS detection, `-A` for all. |
+| `arguments` | list | No | `["-sV"]` | Extra nmap flags, one list item each; each is shell-quoted. Use `"-O"` for OS detection, `"-A"` for all. |
 
 **Returns:** Nmap normal text output with open ports, service names, and version info.  
 **Auth:** None. OS detection (`-O`) and SYN scan (`-sS`) require root privileges.
@@ -271,7 +271,7 @@ Scan a host, IP address, or CIDR range using [nmap](https://nmap.org). Requires 
 
     Service and OS detection:
     ```
-    nmap_scan(target="example.com", arguments="-sV -O")
+    nmap_scan(target="example.com", arguments=["-sV", "-O"])
     ```
 
 !!! warning "Authorized use only"
