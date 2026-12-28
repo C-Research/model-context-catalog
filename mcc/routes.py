@@ -31,7 +31,7 @@ from starlette.responses import (
 # route directly via mcp.custom_route at decoration time.
 from mcc.app import mcp
 from mcc.audit import _record_search
-from mcc.auth import get_user_by_key, list_users, whoami_info
+from mcc.auth import get_dev_user, get_user_by_key, list_users, whoami_info
 from mcc.cache import cache
 from mcc.context import (
     ANONYMOUS_USER,
@@ -130,6 +130,12 @@ def route(
             resolved = (
                 await get_user_by_key(raw_key, groups=groups) if raw_key else None
             )
+            if resolved is None and not raw_key:
+                # Dev auth modes have no keys: resolve the mode's user so dev
+                # mode is never anonymous. `admin=True` still requires an admin.
+                dev_user = await get_dev_user()
+                if dev_user is not None and (not admin or dev_user.is_admin):
+                    resolved = dev_user
             if resolved is None and not optional:
                 return JSONResponse({"error": "unauthorized"}, status_code=401)
             user = resolved if resolved is not None else ANONYMOUS_USER
@@ -193,7 +199,7 @@ async def whoami(request: Request) -> JSONResponse:
 
 
 def _accessible_tools(user: UserModel) -> list[ToolModel]:
-    """Tools `user` can access, sorted by key. ANONYMOUS_USER yields public tools only."""
+    """Tools `user` can access, sorted by key. ANONYMOUS_USER yields none."""
     return user.accessible_tools
 
 
@@ -279,13 +285,13 @@ def _paginate(
     return page, has_more, (next_offset if has_more else None)
 
 
-@route("/tools", optional=True)
+@route("/tools")
 async def tools(request: Request) -> JSONResponse | PlainTextResponse | HTMLResponse:
     """Lists the caller's accessible tools, detailed, in JSON (default), markdown, or HTML.
 
-    No auth required — a missing/invalid key resolves to ANONYMOUS_USER, which
-    tool.allows() already scopes to public tools only (same anonymous
-    behavior search()/describe_tools() have as MCP tools).
+    Requires an authenticated caller: a missing/invalid key responds `401`.
+    Authenticated callers see public tools plus the tools their groups and
+    grants allow.
 
     `?groups=`: restricts to tools belonging to any of the given groups
     (repeated and/or comma-separated). `?offset=&limit=`: pagination over
@@ -318,7 +324,7 @@ async def tools(request: Request) -> JSONResponse | PlainTextResponse | HTMLResp
     )
 
 
-@route("/tools/{key}", optional=True)
+@route("/tools/{key}")
 async def tool_detail(request: Request) -> JSONResponse:
     """GET /tools/{key}: a single tool's detail, same shape as one GET /tools
     entry. 404s for an unknown key or one the caller can't access —
@@ -368,7 +374,7 @@ async def _call_tool_identity_only(tool: ToolModel, user: UserModel, params: dic
         current_context_var.reset(context_token)
 
 
-@route("/tools/{key}", ["POST"], optional=True)
+@route("/tools/{key}", ["POST"])
 async def tool_execute(request: Request) -> PlainTextResponse | JSONResponse:
     """POST /tools/{key}: executes the tool with the JSON request body as its
     parameters, returning the result as plain text. Same 404 masking as
@@ -436,7 +442,7 @@ async def metrics(request: Request) -> Response:
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
-@route("/search", optional=True)
+@route("/search")
 async def search_tools(request: Request) -> JSONResponse:
     """GET /search?q=...&min_score=...: natural-language tool search over the
     caller's accessible tools — the HTTP counterpart to the search MCP tool

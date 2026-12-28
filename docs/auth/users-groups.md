@@ -119,7 +119,7 @@ immediately, without re-minting.
 
 | Group | Behavior |
 |-------|----------|
-| `public` | Any user (including unauthenticated) can access tools in this group |
+| `public` | Any authenticated user can access tools in this group. Unauthenticated callers cannot call any tool |
 | `admin` | Full access to all tools regardless of their declared groups |
 
 Users in `admin` bypass all group checks — they can execute any tool in the catalog.

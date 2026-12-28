@@ -8,11 +8,13 @@ MCC uses a layered permission model. Every `execute()` call checks whether the r
 
 ## Permission hierarchy
 
-Checks run in order — first match wins:
+Every tool call needs an authenticated caller. An anonymous caller is denied before anything else is checked, for every tool, including `public` ones. For an authenticated user the checks run in order — first match wins:
 
 ```
-1. tool.groups contains "public"  →  always allowed
-2. user is in "admin" group       →  always allowed
+0. caller is anonymous            →  denied (always)
+1. tool.groups contains "public"  →  allowed (any authenticated user)
+   or tool declares no groups
+2. user is in "admin" group       →  allowed
 3. tool.groups ∩ user.groups ≠ ∅  →  allowed (group overlap)
 4. tool.key in user.tools         →  allowed (explicit grant)
 5. otherwise                      →  denied
@@ -29,11 +31,11 @@ MCP request (with token)
   └─ can_access(user, tool) runs the hierarchy above
 ```
 
-A caller with neither a user-store record nor any matching role is anonymous: only `public` tools are available. See [Groups from IdP roles](backends.md#groups-from-idp-roles) to manage groups in your identity provider instead of the user store.
+A caller with neither a user-store record nor any matching role is anonymous: no tools are available, and the HTTP tool routes respond `401`. See [Groups from IdP roles](backends.md#groups-from-idp-roles) to manage groups in your identity provider instead of the user store.
 
 ## Public tools
 
-Any tool in the `public` group is accessible to all users, including unauthenticated requests:
+Any tool in the `public` group is accessible to every **authenticated** user, whatever their own groups. Unauthenticated callers cannot call it:
 
 ```yaml
 groups: [public]

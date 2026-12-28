@@ -26,6 +26,26 @@ default:
     - TERM
     - SHELL
 
+  # CIDR ranges the URL-fetching tools (scrape, scrape-static, ...) refuse to
+  # contact: every address a URL's host resolves to is checked against this
+  # list before the request is made (mcc/fetch_guard.py). Empty by default, so
+  # nothing is blocked until a deployment opts in. Typical entries, to guard
+  # against server-side request forgery into the host's own network:
+  #   - 127.0.0.0/8      # loopback
+  #   - 10.0.0.0/8       # private (RFC 1918)
+  #   - 172.16.0.0/12    # private (RFC 1918), includes most cluster ranges
+  # Atlas ships the full list (also link-local and cloud metadata
+  # 169.254.0.0/16, 192.168.0.0/16, 100.64.0.0/10 and the IPv6 equivalents).
+  fetch_blocklist: []
+
+  # exec:/curl: tool commands are rendered from templates and run through a
+  # shell, so a caller-supplied string, list or dict parameter must be quoted
+  # (`{{ q | quote }}`, `{{ q | urlencode }}`) or it can inject commands.
+  # Tools are checked when they load, and again by `mcc tool reindex`. By
+  # default a flagged template only logs a warning; set true to refuse to load
+  # it instead. `{{ x | safe }}` marks a deliberately raw interpolation.
+  strict_template_safety: false
+
   cache:
     backend: "mem://"
     search_ttl: 60

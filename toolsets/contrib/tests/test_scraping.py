@@ -208,3 +208,32 @@ class TestGroupSplit:
         admin = tools["admin.scraping.scrape"]
         assert "mode" in [p.name for p in admin.visible_params]
         assert admin.hidden_params == []
+
+
+class TestFetchGuard:
+    async def test_non_http_scheme_returns_error_and_does_not_fetch(self, monkeypatch):
+        fetched = []
+
+        async def get(url, **kwargs):
+            fetched.append(url)
+            return _Page(css_map={"h1::text": ["ok"]})
+
+        _install_fake_scrapling(monkeypatch, get=get)
+        result = await scrape(
+            ["file:///proc/1/environ", "https://example.com"], css={"t": "h1::text"}
+        )
+        assert result["file:///proc/1/environ"].startswith("FetchGuardError")
+        assert result["https://example.com"] == {"t": ["ok"]}
+        assert fetched == ["https://example.com"]
+
+    async def test_blocklisted_address_returns_error(self, monkeypatch):
+        monkeypatch.setattr(scraping.settings, "FETCH_BLOCKLIST", ["127.0.0.0/8"])
+        _install_fake_scrapling(monkeypatch)
+        result = await scrape(["http://127.0.0.1:8000/"], css={"t": "h1::text"})
+        assert result["http://127.0.0.1:8000/"].startswith("FetchGuardError")
+
+    async def test_invalid_blocklist_setting_fails_the_call(self, monkeypatch):
+        monkeypatch.setattr(scraping.settings, "FETCH_BLOCKLIST", ["not-a-cidr"])
+        _install_fake_scrapling(monkeypatch)
+        with pytest.raises(ValueError, match="fetch_blocklist"):
+            await scrape(["https://example.com"], css={"t": "h1::text"})

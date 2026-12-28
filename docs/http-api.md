@@ -21,9 +21,11 @@ Each route falls into one of four auth modes:
 | Mode | Behavior |
 |------|----------|
 | **required** (default) | A valid key must resolve to a user. `401 {"error": "unauthorized"}` if missing, invalid, or expired. |
-| **optional** | A key is resolved if present, but never required — an unauthenticated request proceeds with `user = None`, scoped to public tools. |
+| **optional** | A key is resolved if present, but never required — an unauthenticated request proceeds as the anonymous user, who can access no tools. No built-in tool route uses this mode. |
 | **anonymous** | No key resolution is attempted at all; the route never sees a user. |
 | **admin** | Same as required, plus the resolved user must be in the `admin` group. `401` otherwise. |
+
+The tool routes (`GET /tools`, `GET /tools/{key}`, `POST /tools/{key}` and `GET /search`) use **required** mode: tools, including `public` ones, are never available without a valid key. Under the `dev-admin` and `dev-public` backends no key is needed — a request without one resolves to the mode's user, so those routes never return `401` there (`admin` routes still require an admin, so `dev-public` gets `401` on them). A key that is sent but invalid is always `401`.
 
 ## GET /healthz
 
@@ -58,9 +60,9 @@ Identity and accessible-tools check — the HTTP counterpart to the `whoami` MCP
 
 ## GET /tools
 
-**Mode:** optional
+**Mode:** required
 
-Lists the caller's accessible tools, sorted by key. An unauthenticated request gets public tools only — the same scoping `search()`/`describe_tools()` apply as MCP tools.
+Lists the caller's accessible tools, sorted by key: `public` tools plus whatever the caller's groups and grants allow — the same scoping `search()`/`describe_tools()` apply as MCP tools. `401` without a valid key.
 
 **Query parameters:**
 
@@ -94,13 +96,13 @@ JSON entries (`format=json`, the default) have the shape:
 
 ## GET /tools/{key}
 
-**Mode:** optional
+**Mode:** required
 
 A single tool's detail, same shape as one `GET /tools` entry. Returns `404 {"error": "not found"}` for both an unknown key and one the caller can't access — indistinguishable, so probing keys can't be used to enumerate gated tools.
 
 ## POST /tools/{key}
 
-**Mode:** optional
+**Mode:** required
 
 Executes a tool with the JSON request body as its parameters, returning the result as plain text. Shares the same 404 masking as `GET /tools/{key}` for an unknown or inaccessible key, and the same per-`(user, tool)` rate-limit bucket as the MCP `execute` tool (`rate_limit.enabled` in settings).
 

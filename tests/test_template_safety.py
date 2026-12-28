@@ -1,0 +1,157 @@
+import logging
+
+import pytest
+from click.testing import CliRunner
+
+from mcc.cli.tools import tool
+from mcc.loader import loader
+from mcc.models import ToolModel
+from mcc.settings import settings
+from mcc.template import unsafe_template_params
+
+_TYPES = {
+    "q": "str",
+    "n": "int",
+    "flag": "bool",
+    "items": "list",
+    "body": "dict",
+    "f": "float",
+}
+
+
+@pytest.mark.smoke
+class TestUnsafeTemplateParams:
+    def test_raw_string_param_flagged(self):
+        [msg] = unsafe_template_params("curl {{ q }}", _TYPES)
+        assert "`q`" in msg
+
+    def test_list_and_dict_params_flagged(self):
+        msgs = unsafe_template_params("run {{ items }} {{ body }}", _TYPES)
+        assert len(msgs) == 2
+
+    @pytest.mark.parametrize(
+        "template",
+        [
+            "curl {{ q | quote }}",
+            "curl {{ q | urlencode }}",
+            "curl {{ body | tojson | quote }}",
+            "curl {{ q | safe }}",
+            "curl 'https://x/?q={{ q | urlencode }}&n={{ n }}'",
+        ],
+    )
+    def test_filtered_interpolation_passes(self, template):
+        assert unsafe_template_params(template, _TYPES) == []
+
+    def test_tojson_without_quote_is_flagged(self):
+        assert unsafe_template_params("curl {{ body | tojson }}", _TYPES)
+
+    @pytest.mark.parametrize("template", ["x {{ n }}", "x {{ flag }}", "x {{ f }}"])
+    def test_numeric_and_bool_params_pass(self, template):
+        assert unsafe_template_params(template, _TYPES) == []
+
+    def test_unknown_names_ignored(self):
+        assert unsafe_template_params("x {{ not_a_param }}", _TYPES) == []
+
+    def test_conditions_do_not_count_as_interpolation(self):
+        assert unsafe_template_params("x {% if q %}-v{% endif %}", _TYPES) == []
+
+    def test_interpolation_inside_a_condition_body_is_checked(self):
+        assert unsafe_template_params("x {% if q %}{{ q }}{% endif %}", _TYPES)
+
+    def test_one_safe_use_does_not_cover_another(self):
+        [msg] = unsafe_template_params("x {{ q | quote }} {{ q }}", _TYPES)
+        assert "`q`" in msg
+
+    @pytest.mark.parametrize(
+        "template",
+        ["x {% set y = q %}{{ y }}", "x {% for i in items %}{{ i }}{% endfor %}"],
+    )
+    def test_unanalyzable_statements_flagged(self, template):
+        [msg] = unsafe_template_params(template, _TYPES)
+        assert "cannot follow" in msg
+
+    def test_unparseable_template_flagged(self):
+        [msg] = unsafe_template_params("x {{ q ", _TYPES)
+        assert "does not parse" in msg
+
+
+def _tool(**overrides) -> ToolModel:
+    spec = {
+        "name": "t",
+        "exec": "echo {{ q }}",
+        "params": [{"name": "q", "type": "str"}],
+    }
+    return ToolModel(**{**spec, **overrides})
+
+
+class TestToolLoading:
+    def test_warns_by_default_and_still_loads(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="mcc"):
+            loaded = _tool()
+        assert loaded.exec == "echo {{ q }}"
+        assert any("`q`" in r.message and "'t'" in r.message for r in caplog.records)
+
+    def test_clean_template_does_not_warn(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="mcc"):
+            _tool(exec="echo {{ q | quote }}")
+        assert not caplog.records
+
+    def test_curl_tool_is_checked(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="mcc"):
+            _tool(exec=None, curl="https://x/{{ q }}")
+        assert any("`q`" in r.message for r in caplog.records)
+
+    def test_overridden_param_is_not_flagged(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="mcc"):
+            _tool(params=[{"name": "q", "type": "str", "override": "const"}])
+        assert not caplog.records
+
+    def test_fn_tool_is_skipped(self):
+        fn_tool = ToolModel(
+            name="f",
+            fn="os.path:join",
+            python=None,
+            params=[{"name": "a", "type": "str"}],
+            return_type="str",
+        )
+        assert fn_tool.unsafe_template_messages == []
+
+    def test_strict_mode_refuses_to_load(self, monkeypatch):
+        monkeypatch.setattr(settings, "STRICT_TEMPLATE_SAFETY", True)
+        with pytest.raises(ValueError, match="`q`"):
+            _tool()
+
+    def test_strict_mode_allows_marked_and_quoted_templates(self, monkeypatch):
+        monkeypatch.setattr(settings, "STRICT_TEMPLATE_SAFETY", True)
+        _tool(exec="echo {{ q | quote }}")
+        _tool(exec="echo {{ q | safe }}")
+
+
+class TestReindexOutput:
+    @pytest.fixture
+    def unsafe_tool_file(self, tmp_path, monkeypatch):
+        path = tmp_path / "unsafe.yaml"
+        path.write_text(
+            "tools:\n"
+            "  - name: risky\n"
+            "    exec: echo {{ q }}\n"
+            "    params:\n"
+            "      - name: q\n"
+            "        type: str\n"
+        )
+        monkeypatch.setattr(loader, "paths", {str(path)})
+        return path
+
+    def test_reindex_lists_the_offender(self, unsafe_tool_file, tool_idx):
+        result = CliRunner().invoke(tool, ["reindex"])
+        assert result.exit_code == 0
+        assert "risky" in result.output and "`q`" in result.output
+        assert "1 template safety warning" in result.output
+
+    def test_reindex_fails_in_strict_mode(
+        self, unsafe_tool_file, tool_idx, monkeypatch
+    ):
+        monkeypatch.setattr(settings, "STRICT_TEMPLATE_SAFETY", True)
+        result = CliRunner().invoke(tool, ["reindex"])
+        assert result.exit_code != 0
+        assert "risky" in result.output and "`q`" in result.output

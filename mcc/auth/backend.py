@@ -129,6 +129,11 @@ class ApiKeyVerifier(TokenVerifier):
         )
 
 
+def is_dev_backend() -> bool:
+    """True when `settings.auth` is a dev mode (`dev-admin`, `dev-public`)."""
+    return settings.auth in _DEV_BACKENDS
+
+
 def get_provider():
     auth = settings.auth
     if auth in _DEV_BACKENDS:

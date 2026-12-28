@@ -89,7 +89,7 @@ Authentication backend. Default: `dev-admin` (no auth, dev only).
 | `in-memory` | FastMCP in-process OAuth (testing only) |
 | `jwt` | Generic OIDC / JWKS token verification |
 
-See [Auth Backends](../auth/backends.md) for backend-specific configuration.
+See [Auth Backends](../auth/backends.md) for backend-specific configuration. Every tool call needs an authenticated caller; the two `dev-*` modes always resolve a user, so they never produce a `401`.
 
 ### `tools`
 
@@ -233,3 +233,43 @@ When `true`:
 When `false` (default), a failed fn tool's traceback is reduced to just the exception's type and message before being returned, so source file paths, line numbers, and code context are never leaked to the LLM. This does not affect `exec` tools (shell commands), whose stderr is never Python source.
 
 Settable via `MCC_DEBUG=true`. Leave this off in production.
+
+### `fetch_blocklist`
+
+CIDR ranges that URL-fetching tools refuse to contact. Default: empty (nothing blocked).
+
+```yaml
+fetch_blocklist:
+  - 127.0.0.0/8      # loopback
+  - 10.0.0.0/8       # private (RFC 1918)
+  - 172.16.0.0/12    # private (RFC 1918), includes most cluster ranges
+  - 169.254.0.0/16   # link-local, including cloud metadata (169.254.169.254)
+```
+
+The contrib `scrape` tool (and any tool built on `mcc.fetch_guard`) checks every URL before fetching it:
+
+- only `http` and `https` URLs are allowed — `file://`, `gopher://`, `ftp://` and the like are refused;
+- the host is resolved, and the URL is refused if **any** address it resolves to falls inside a listed range (so a public hostname pointing at a private address is caught too);
+- when the list is empty no DNS lookup is made and only the scheme check applies.
+
+A refused URL comes back as a per-URL error; the other URLs in the same call are still fetched. An entry that is not a valid address or CIDR makes the call fail rather than being skipped, so a typo cannot leave a range open.
+
+Tools that accept request headers should also call `validate_headers`, which refuses CR/LF in names or values and the `Authorization` and `Proxy-Authorization` headers.
+
+!!! warning "What this does not cover"
+    The check applies to the URLs the caller passes in. It does not follow redirects, inspect requests a headless browser makes while rendering, or guard against a DNS answer that changes between the check and the fetch. Unusual spellings of an IPv4 address (for example octal) that the OS resolver and the HTTP client read differently are also a known gap. Pair it with network egress controls for those.
+
+### `strict_template_safety`
+
+Controls what happens to an `exec:` or `curl:` tool whose command template interpolates a caller-supplied string, list or dict without quoting it. Default: `false`.
+
+```yaml
+strict_template_safety: false
+```
+
+Those commands run through a shell, so an unquoted value can inject commands. MCC checks every such template when the tool loads and again on `mcc tool reindex`:
+
+- `false` (default): each unquoted parameter is logged as a warning, and `mcc tool reindex` lists them; the tool still loads.
+- `true`: the tool is refused, and `mcc tool reindex` fails naming it.
+
+See [Exec Tools](../tools/exec.md#template-safety-check) for what counts as quoted.

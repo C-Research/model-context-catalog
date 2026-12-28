@@ -89,6 +89,28 @@ The `| quote` filter applies [`shlex.quote`](https://docs.python.org/3/library/s
 {{ [] | quote }}                    →  (empty string)
 ```
 
+### Template safety check
+
+Because the command is run through a shell, MCC checks `exec:` and `curl:` templates when a tool loads, and again on `mcc tool reindex`. A `{{ param }}` is flagged when `param` is a `str`, `list` or `dict` and its expression does not go through one of:
+
+| Filter | Use |
+|--------|-----|
+| `\| quote` | A shell argument (the usual choice) |
+| `\| urlencode` | A piece of a URL, such as a path segment or query value |
+| `\| safe` | An explicit "this is intentionally raw" marker. It leaves the value unchanged, so use it only when quoting is impossible and the value is trusted |
+
+`int`, `float` and `bool` parameters are always safe, as are parameters with a fixed `override`. Templates that use `{% set %}`, `{% for %}`, macros or includes are flagged too, because the check cannot follow values through them.
+
+By default a flagged tool logs a warning and still loads, and `mcc tool reindex` prints the findings. Set [`strict_template_safety`](../getting-started/configuration.md#strict_template_safety) to refuse to load a flagged tool instead.
+
+```yaml
+# flagged: `opts` can carry shell metacharacters
+exec: jq {{ opts }} {{ filter | quote }}
+
+# fixed by making opts a list; each item is quoted and joined with spaces
+exec: jq {{ opts | quote }} {{ filter | quote }}
+```
+
 ### Conditional blocks
 
 Use `{% if %}` to include optional flags:
@@ -172,19 +194,19 @@ The `curl:` field is a convenience wrapper for HTTP tools. It automatically prep
 ```yaml
 tools:
   - name: geolocate
-    curl: "http://ip-api.com/json/{{ query }}"
+    curl: "http://ip-api.com/json/{{ query | urlencode }}"
 ```
 
 This is equivalent to:
 
 ```yaml
   - name: geolocate
-    exec: curl -s -o - "http://ip-api.com/json/{{ query }}"
+    exec: curl -s -o - "http://ip-api.com/json/{{ query | urlencode }}"
 ```
 
 ### With request body
 
-Add `stdin: true` to send all parameters as a JSON body via `--json @-`:
+Prefer `stdin: true` for a request body: it sends all parameters as JSON via `--json @-`, so no caller-supplied value is ever interpolated into the shell command. Do not build a body with `-d '{"q": "{{ q }}"}'` — a value containing `'` breaks out of the quotes.
 
 ```yaml
 tools:
@@ -206,7 +228,7 @@ Put anything that would normally follow `curl -s -o -` directly in the `curl:` v
 ```yaml
 tools:
   - name: private_api
-    curl: "-H 'Authorization: Bearer ${API_TOKEN}' https://api.example.com/{{ resource }}"
+    curl: "-H 'Authorization: Bearer ${API_TOKEN}' https://api.example.com/{{ resource | urlencode }}"
     params:
       - name: resource
         type: str

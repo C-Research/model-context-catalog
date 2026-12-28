@@ -24,8 +24,8 @@ from pydantic_core import ErrorDetails
 
 from mcc.context import CONTEXT_PARAM, UserModel, current_user_var
 from mcc.exec import _build_pyrunner_env, make_exec_callable, make_py_callable
-from mcc.settings import logger
-from mcc.template import jinja_env
+from mcc.settings import logger, settings
+from mcc.template import jinja_env, unsafe_template_params
 
 
 @dataclass
@@ -242,6 +242,31 @@ class ToolModel(BaseModel):
             self.python = sys.executable
         if self.python:
             self.python = _resolve_python_path(self.python)
+        return self
+
+    @property
+    def unsafe_template_messages(self) -> list[str]:
+        """Findings from the shell-template safety check, empty for `fn` tools
+        and clean templates. See mcc.template.unsafe_template_params."""
+        if not self.exec:
+            return []
+        param_types = {
+            p.name: p.type for p in (self.params or []) if not p.has_override
+        }
+        return unsafe_template_params(self.exec, param_types)
+
+    @model_validator(mode="after")
+    def check_template_safety(self):
+        """Warns (or, with `strict_template_safety`, refuses to load) when an
+        `exec`/`curl` template interpolates caller input into the shell raw."""
+        messages = self.unsafe_template_messages
+        if not messages:
+            return self
+        label = f"tool {self.name!r}: " if self.name else ""
+        if settings.get("strict_template_safety", False):
+            raise ValueError(label + "; ".join(messages))
+        for message in messages:
+            logger.warning("%s%s", label, message)
         return self
 
     @model_validator(mode="after")
