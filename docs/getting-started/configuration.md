@@ -270,6 +270,6 @@ strict_template_safety: false
 Those commands run through a shell, so an unquoted value can inject commands. MCC checks every such template when the tool loads and again on `mcc tool reindex`:
 
 - `false` (default): each unquoted parameter is logged as a warning, and `mcc tool reindex` lists them; the tool still loads.
-- `true`: the tool is refused, and `mcc tool reindex` fails naming it.
+- `true`: the tool is refused and an error naming it is logged. Only that tool is skipped; the other tools in its file and in later files still load, and the server still starts. `mcc tool reindex` completes without the refused tool. A tool that is invalid for any other reason still fails the load.
 
 See [Exec Tools](../tools/exec.md#template-safety-check) for what counts as quoted.

@@ -43,7 +43,7 @@ default:
   # (`{{ q | quote }}`, `{{ q | urlencode }}`) or it can inject commands.
   # Tools are checked when they load, and again by `mcc tool reindex`. By
   # default a flagged template only logs a warning; set true to refuse to load
-  # it instead. `{{ x | safe }}` marks a deliberately raw interpolation.
+  # just that tool instead (an error is logged, the rest still load). `{{ x | safe }}` marks a deliberately raw interpolation.
   strict_template_safety: false
 
   cache:

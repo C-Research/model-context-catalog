@@ -190,13 +190,67 @@ class TestReindexOutput:
         assert "risky" in result.output and "`q`" in result.output
         assert "1 template safety warning" in result.output
 
-    def test_reindex_fails_in_strict_mode(
-        self, unsafe_tool_file, tool_idx, monkeypatch
+    def test_reindex_skips_only_the_offender_in_strict_mode(
+        self, unsafe_tool_file, tool_idx, monkeypatch, caplog
     ):
+        unsafe_tool_file.write_text(
+            unsafe_tool_file.read_text()
+            + "  - name: fine\n"
+            + "    exec: echo {{ q | quote }}\n"
+            + "    params:\n"
+            + "      - name: q\n"
+            + "        type: str\n"
+        )
         monkeypatch.setattr(settings, "STRICT_TEMPLATE_SAFETY", True)
-        result = CliRunner().invoke(tool, ["reindex"])
-        assert result.exit_code != 0
-        assert "risky" in result.output and "`q`" in result.output
+        with caplog.at_level(logging.ERROR, logger="mcc"):
+            result = CliRunner().invoke(tool, ["reindex"])
+        assert result.exit_code == 0
+        assert [t.name for t in loader.values()] == ["fine"]
+        assert "risky" in caplog.text and "`q`" in caplog.text
+
+
+class TestStrictModeLoadsOtherTools:
+    """One flagged tool is refused on its own; it must not drop the tools
+    around it or abort the load."""
+
+    _YAML = (
+        "tools:\n"
+        "  - name: first\n"
+        "    exec: echo {{ q | quote }}\n"
+        "    params: [{name: q, type: str}]\n"
+        "  - name: risky\n"
+        "    exec: echo {{ q }}\n"
+        "    params: [{name: q, type: str}]\n"
+        "  - name: last\n"
+        "    exec: echo {{ q | quote }}\n"
+        "    params: [{name: q, type: str}]\n"
+    )
+
+    def test_flagged_tool_is_skipped_rest_load(self, tmp_path, monkeypatch, caplog):
+        path = tmp_path / "mixed.yaml"
+        path.write_text(self._YAML)
+        monkeypatch.setattr(settings, "STRICT_TEMPLATE_SAFETY", True)
+        with caplog.at_level(logging.ERROR, logger="mcc"):
+            tools = load_file(path)
+        assert [t.name for t in tools] == ["first", "last"]
+        assert "risky" in caplog.text
+
+    def test_later_files_still_load(self, tmp_path, monkeypatch):
+        (tmp_path / "a.yaml").write_text(self._YAML)
+        (tmp_path / "b.yaml").write_text(
+            self._YAML.replace("first", "b-first").replace("risky", "b-risky").replace("last", "b-last")
+        )
+        monkeypatch.setattr(settings, "STRICT_TEMPLATE_SAFETY", True)
+        reg = type(loader)()
+        reg.load(tmp_path)
+        assert sorted(t.name for t in reg.values()) == ["b-first", "b-last", "first", "last"]
+
+    def test_other_validation_errors_still_fail_the_load(self, tmp_path, monkeypatch):
+        path = tmp_path / "bad.yaml"
+        path.write_text("tools:\n  - name: broken\n    params: not-a-list\n")
+        monkeypatch.setattr(settings, "STRICT_TEMPLATE_SAFETY", True)
+        with pytest.raises(ValueError):
+            load_file(path)
 
 
 _TOOLSETS = Path(__file__).parent.parent / "toolsets"

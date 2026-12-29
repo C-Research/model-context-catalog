@@ -147,7 +147,7 @@ Control what environment variables the subprocess receives. See [Environment Var
 ### `transform`
 
 !!! note "Quote values in `exec` and `curl` commands"
-    `exec:` and `curl:` commands, and `transform:` pipelines, run through a shell, so caller-supplied strings, lists and dicts must go through `| quote` or `| urlencode`; MCC warns about (or, with `strict_template_safety`, refuses) templates that don't. See [Template safety check](exec.md#template-safety-check).
+    `exec:` and `curl:` commands, and `transform:` pipelines, run through a shell, so caller-supplied strings, lists and dicts must go through `| quote` or `| urlencode`; MCC warns about (or, with `strict_template_safety`, refuses, tool by tool) templates that don't. See [Template safety check](exec.md#template-safety-check).
 
 Pipe tool output through a shell command before it's returned to the LLM. Use this to strip noise from large HTML, XML, or JSON responses so less content lands in the LLM's context window.
 

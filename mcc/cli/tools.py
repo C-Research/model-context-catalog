@@ -76,12 +76,12 @@ def tool_reindex():
     """Reload tool YAML files from disk and reindex them in Elasticsearch.
 
     Also reports `exec`/`curl` tools whose command templates interpolate caller
-    input without quoting. With `strict_template_safety` set, such a tool fails
-    the reload instead.
+    input without quoting. With `strict_template_safety` set, such a tool is
+    left out of the reload (an error is logged) and the rest still load.
     """
     try:
         asyncio.run(loader.reload())
-    except ValueError as exc:  # includes pydantic ValidationError (strict mode)
+    except ValueError as exc:  # includes pydantic ValidationError (a malformed tool)
         err(f"reindex failed: {exc}")
         return
     flagged = 0

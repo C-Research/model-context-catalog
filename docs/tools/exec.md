@@ -101,7 +101,7 @@ Because the command is run through a shell, MCC checks `exec:` and `curl:` templ
 
 `int`, `float` and `bool` parameters are always safe, as are parameters with a fixed `override`. Templates that use `{% set %}`, `{% for %}`, macros or includes are flagged too, because the check cannot follow values through them.
 
-By default a flagged tool logs a warning and still loads, and `mcc tool reindex` prints the findings. Set [`strict_template_safety`](../getting-started/configuration.md#strict_template_safety) to refuse to load a flagged tool instead.
+By default a flagged tool logs a warning and still loads, and `mcc tool reindex` prints the findings. Set [`strict_template_safety`](../getting-started/configuration.md#strict_template_safety) to refuse to load a flagged tool instead; only that tool is skipped (an error is logged) and the rest of the catalog still loads.
 
 ```yaml
 # flagged: `opts` can carry shell metacharacters

@@ -28,6 +28,12 @@ from mcc.settings import logger, settings
 from mcc.template import jinja_env, unsafe_template_params
 
 
+class UnsafeTemplateError(ValueError):
+    """A tool's shell template interpolates caller input unquoted while
+    `strict_template_safety` is on. The loader skips just that tool (pydantic
+    wraps this in a ValidationError, with it as the error's `ctx["error"]`)."""
+
+
 @dataclass
 class ToolCallEvent:
     """One completed ToolModel.call() invocation — fired to every on_tool_call hook.
@@ -308,7 +314,7 @@ class ToolModel(BaseModel):
             return self
         label = f"tool {self.name!r}: " if self.name else ""
         if settings.get("strict_template_safety", False):
-            raise ValueError(label + "; ".join(messages))
+            raise UnsafeTemplateError(label + "; ".join(messages))
         for message in messages:
             logger.warning("%s%s", label, message)
         return self
