@@ -99,6 +99,31 @@ async def search_audit_idx(monkeypatch):
 
 
 @pytest.fixture
+def non_dev_auth(monkeypatch):
+    """Switches settings.auth from the suite's dev-admin to a real backend.
+
+    Dev modes resolve every keyless request to a user, so tests that need a
+    genuinely anonymous (keyless) caller must run under a non-dev backend.
+    Routes resolve identity from the keys index only, so `api_key` is enough.
+    """
+    monkeypatch.setattr(settings, "AUTH", "api_key")
+
+
+@pytest.fixture
+async def make_caller(users_idx, keys_idx):
+    """Creates a stored user plus API key and returns its auth headers."""
+    from mcc.auth import create_user
+    from mcc.auth.keys import create_key
+
+    async def _inner(username: str = "ci-bot", **user_kwargs) -> dict[str, str]:
+        await create_user(username, **user_kwargs)
+        raw = await create_key(username, ttl_days=90)
+        return {"Authorization": f"Bearer {raw}"}
+
+    return _inner
+
+
+@pytest.fixture
 async def load_fixture():
     def _inner(*fns):
         loader.clear()

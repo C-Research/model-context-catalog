@@ -27,10 +27,19 @@ def _results(response) -> list[dict]:
 
 
 class TestSearchEndpointAccess:
-    async def test_anonymous_returns_public_tools_only(self, load_fixture):
+    async def test_anonymous_is_unauthorized(self, load_fixture, non_dev_auth):
         load_fixture("tools_ungrouped.yaml", "tools_grouped.yaml")
         await loader.save()
         response = await search_tools(_request(query="q=echo"))
+        assert response.status_code == 401
+
+    async def test_authenticated_without_grants_sees_public_tools_only(
+        self, make_caller, load_fixture
+    ):
+        load_fixture("tools_ungrouped.yaml", "tools_grouped.yaml")
+        await loader.save()
+        headers = await make_caller("plain-user")
+        response = await search_tools(_request(headers, query="q=echo"))
         keys = {t["key"] for t in _results(response)}
         assert keys == {"echo"}
         assert "example.echo" not in keys
@@ -49,14 +58,13 @@ class TestSearchEndpointAccess:
         keys = {t["key"] for t in _results(response)}
         assert keys == {"echo", "example.echo"}
 
-    async def test_invalid_key_falls_back_to_public_only(self, load_fixture):
+    async def test_invalid_key_is_unauthorized(self, load_fixture):
         load_fixture("tools_ungrouped.yaml", "tools_grouped.yaml")
         await loader.save()
         response = await search_tools(
             _request({"Authorization": "Bearer garbage"}, query="q=echo")
         )
-        keys = {t["key"] for t in _results(response)}
-        assert keys == {"echo"}
+        assert response.status_code == 401
 
 
 class TestSearchEndpointResults:
@@ -234,7 +242,7 @@ class TestSearchEndpointAudit:
         assert len(docs) == 1
         doc = docs[0]
         assert doc["query"] == "echo"
-        assert doc["username"] == "anonymous"
+        assert doc["username"] == "dev-admin"
         assert "echo=" in doc["results"]
 
     async def test_no_record_when_disabled(self, load_fixture, monkeypatch):
@@ -248,10 +256,13 @@ class TestSearchEndpointAudit:
             docs = await idx.search({"match_all": {}})
         assert docs == []
 
-    async def test_only_accessible_results_recorded(self, load_fixture, search_audit_idx):
+    async def test_only_accessible_results_recorded(
+        self, make_caller, load_fixture, search_audit_idx
+    ):
         load_fixture("tools_ungrouped.yaml", "tools_grouped.yaml")
         await loader.save()
-        await search_tools(_request(query="q=echo"))
+        headers = await make_caller("plain-user")
+        await search_tools(_request(headers, query="q=echo"))
         docs = await search_audit_idx.search({"match_all": {}})
         assert len(docs) == 1
         results = docs[0]["results"]

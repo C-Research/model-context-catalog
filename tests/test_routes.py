@@ -2,16 +2,19 @@ import json
 
 import pytest
 from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 import mcc.routes as routes_module
 from mcc.auth import create_user
 from mcc.auth.keys import create_key
 from mcc.context import ANONYMOUS_USER, UserModel, current_user_var
 from mcc.middleware import check_rate_limit, record_tool_call
+from mcc.models import _call_hooks, on_tool_call
 from mcc.routes import (
     healthz,
     metrics,
     route,
+    search_tools,
     tool_detail,
     tool_execute,
     tools,
@@ -43,7 +46,7 @@ class TestRouteModes:
     throwaway test routes (since @route self-registers onto the shared `mcp`
     instance as a side effect of decoration)."""
 
-    async def test_default_mode_missing_key_returns_401(self):
+    async def test_default_mode_missing_key_returns_401(self, non_dev_auth):
         response = await whoami(_request())
         assert response.status_code == 401
 
@@ -62,17 +65,35 @@ class TestRouteModes:
         response = await healthz(_request({"Authorization": f"Bearer {raw}"}))
         assert response.status_code == 200
 
-    async def test_optional_mode_no_key_does_not_401(self):
-        response = await tools(_request())
-        assert response.status_code == 200
+    @staticmethod
+    def _optional_route(monkeypatch):
+        """An optional-mode route built without registering it on the shared mcp."""
+        monkeypatch.setattr(
+            routes_module.mcp, "custom_route", lambda *a, **k: (lambda fn: fn)
+        )
 
-    async def test_optional_mode_valid_key_resolves_user(self, users_idx, keys_idx):
+        @route("/__test_optional__", optional=True)
+        async def handler(request):
+            return JSONResponse({"username": request.user.username})
+
+        return handler
+
+    async def test_optional_mode_no_key_does_not_401(self, non_dev_auth, monkeypatch):
+        handler = self._optional_route(monkeypatch)
+        response = await handler(_request())
+        assert response.status_code == 200
+        assert json.loads(response.body)["username"] == "anonymous"
+
+    async def test_optional_mode_valid_key_resolves_user(
+        self, users_idx, keys_idx, monkeypatch
+    ):
+        handler = self._optional_route(monkeypatch)
         await create_user("ci-bot")
         raw = await create_key("ci-bot", ttl_days=90)
-        response = await tools(_request({"Authorization": f"Bearer {raw}"}))
-        assert response.status_code == 200
+        response = await handler(_request({"Authorization": f"Bearer {raw}"}))
+        assert json.loads(response.body)["username"] == "ci-bot"
 
-    async def test_admin_mode_missing_key_returns_401(self):
+    async def test_admin_mode_missing_key_returns_401(self, non_dev_auth):
         response = await users_list(_request())
         assert response.status_code == 401
 
@@ -144,9 +165,14 @@ class TestToolDetail:
         response = await tool_detail(_request(path_params={"key": "no.such.tool"}))
         assert response.status_code == 404
 
-    async def test_inaccessible_key_returns_404_same_as_unknown(self, load_fixture):
+    async def test_inaccessible_key_returns_404_same_as_unknown(
+        self, make_caller, load_fixture
+    ):
         load_fixture("tools_grouped.yaml")
-        response = await tool_detail(_request(path_params={"key": "example.echo"}))
+        headers = await make_caller("plain-user")
+        response = await tool_detail(
+            _request(headers, path_params={"key": "example.echo"})
+        )
         assert response.status_code == 404
 
     async def test_accessible_public_tool_returns_detail(self, load_fixture):
@@ -165,9 +191,14 @@ class TestToolExecute:
         assert response.status_code == 404
         assert bytes(response.body).decode() == "Not found"
 
-    async def test_inaccessible_key_returns_404_same_as_unknown(self, load_fixture):
+    async def test_inaccessible_key_returns_404_same_as_unknown(
+        self, make_caller, load_fixture
+    ):
         load_fixture("tools_grouped.yaml")
-        response = await tool_execute(_request(path_params={"key": "example.echo"}))
+        headers = await make_caller("plain-user")
+        response = await tool_execute(
+            _request(headers, path_params={"key": "example.echo"})
+        )
         assert response.status_code == 404
 
     async def test_successful_call_returns_result_as_text(self, load_fixture):
@@ -234,7 +265,7 @@ class TestToolExecuteRateLimit:
 
         # Same bucket key format RateLimitMiddleware uses for MCP execute() —
         # already exhausted by the REST call above.
-        exceeded, _remaining = await check_rate_limit("public.echo", "anonymous")
+        exceeded, _remaining = await check_rate_limit("public.echo", "dev-admin")
         assert exceeded is True
 
     async def test_throttled_call_returns_429(self, load_fixture, monkeypatch):
@@ -282,3 +313,105 @@ class TestMetrics:
         response = await metrics(_request())
         text = bytes(response.body).decode()
         assert 'mcc_tool_calls_total{status="success",tool="public.echo"}' in text
+
+
+_TOOL_ROUTES = [
+    ("GET /tools", tools, {}),
+    ("GET /tools/{key}", tool_detail, {"path_params": {"key": "public.echo"}}),
+    (
+        "POST /tools/{key}",
+        tool_execute,
+        {
+            "path_params": {"key": "public.echo"},
+            "body": json.dumps({"message": "hi"}).encode(),
+        },
+    ),
+    ("GET /search", search_tools, {"query": "q=echo"}),
+]
+
+
+class TestToolRoutesRequireAuth:
+    """The four tool routes sit outside the MCP auth provider, so each must
+    enforce authentication itself."""
+
+    @pytest.mark.parametrize(("label", "handler", "kwargs"), _TOOL_ROUTES)
+    async def test_missing_key_returns_401(
+        self, label, handler, kwargs, load_fixture, non_dev_auth
+    ):
+        load_fixture("tools_public.yaml")
+        response = await handler(_request(**kwargs))
+        assert response.status_code == 401, label
+
+    @pytest.mark.parametrize(("label", "handler", "kwargs"), _TOOL_ROUTES)
+    async def test_invalid_key_returns_401(self, label, handler, kwargs, load_fixture):
+        load_fixture("tools_public.yaml")
+        response = await handler(
+            _request({"Authorization": "Bearer garbage"}, **kwargs)
+        )
+        assert response.status_code == 401, label
+
+    async def test_unauthenticated_post_does_not_run_the_tool(
+        self, load_fixture, non_dev_auth
+    ):
+        load_fixture("tools_public.yaml")
+        events = []
+
+        async def hook(event):
+            events.append(event)
+
+        on_tool_call(hook)
+        try:
+            response = await tool_execute(_request(**_TOOL_ROUTES[2][2]))
+        finally:
+            _call_hooks.remove(hook)
+        assert response.status_code == 401
+        assert events == []
+
+    async def test_authenticated_user_with_no_groups_runs_public_tool(
+        self, make_caller, load_fixture, non_dev_auth
+    ):
+        load_fixture("tools_public.yaml")
+        headers = await make_caller("plain-user")
+        response = await tool_execute(_request(headers, **_TOOL_ROUTES[2][2]))
+        assert response.status_code == 200
+
+
+class TestDevAuthRoutes:
+    """Dev auth modes always resolve a user, so keyless requests never 401."""
+
+    @pytest.mark.parametrize(("label", "handler", "kwargs"), _TOOL_ROUTES)
+    async def test_no_key_does_not_401_with_empty_users_index(
+        self, label, handler, kwargs, load_fixture, users_idx
+    ):
+        load_fixture("tools_public.yaml")
+        response = await handler(_request(**kwargs))
+        assert response.status_code != 401, label
+
+    async def test_no_key_resolves_first_stored_user_in_group(
+        self, load_fixture, users_idx
+    ):
+        load_fixture("tools_public.yaml")
+        await create_user("first-admin", groups=["admin"])
+        response = await whoami(_request())
+        assert response.status_code == 200
+        assert json.loads(response.body)["username"] == "first-admin"
+
+    async def test_no_key_resolves_placeholder_when_no_users_exist(self, users_idx):
+        response = await whoami(_request())
+        assert response.status_code == 200
+        assert json.loads(response.body)["username"] == "dev-admin"
+
+    async def test_admin_route_open_in_dev_admin_mode(self, users_idx):
+        response = await users_list(_request())
+        assert response.status_code == 200
+
+    async def test_admin_route_still_requires_admin_in_dev_public_mode(
+        self, users_idx, monkeypatch
+    ):
+        monkeypatch.setattr(real_settings, "AUTH", "dev-public")
+        response = await users_list(_request())
+        assert response.status_code == 401
+
+    async def test_invalid_key_still_returns_401_in_dev_mode(self, users_idx):
+        response = await tools(_request({"Authorization": "Bearer garbage"}))
+        assert response.status_code == 401

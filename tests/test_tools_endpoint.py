@@ -23,9 +23,17 @@ def _tools(response) -> list[dict]:
 
 
 class TestToolsEndpointAccess:
-    async def test_anonymous_returns_public_tools_only(self, load_fixture):
+    async def test_anonymous_is_unauthorized(self, load_fixture, non_dev_auth):
         load_fixture("tools_ungrouped.yaml", "tools_grouped.yaml")
         response = await tools(_request())
+        assert response.status_code == 401
+
+    async def test_authenticated_without_grants_sees_public_tools_only(
+        self, make_caller, load_fixture
+    ):
+        load_fixture("tools_ungrouped.yaml", "tools_grouped.yaml")
+        headers = await make_caller("plain-user")
+        response = await tools(_request(headers))
         keys = {t["key"] for t in _tools(response)}
         assert keys == {"echo"}
         assert "example.echo" not in keys
@@ -44,11 +52,10 @@ class TestToolsEndpointAccess:
         keys = {t["key"] for t in _tools(response)}
         assert keys == {"echo", "example.echo"}
 
-    async def test_invalid_key_falls_back_to_public_only(self, load_fixture):
+    async def test_invalid_key_is_unauthorized(self, load_fixture):
         load_fixture("tools_ungrouped.yaml", "tools_grouped.yaml")
         response = await tools(_request({"Authorization": "Bearer garbage"}))
-        keys = {t["key"] for t in _tools(response)}
-        assert keys == {"echo"}
+        assert response.status_code == 401
 
 
 class TestToolsEndpointJson:

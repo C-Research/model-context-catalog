@@ -10,12 +10,13 @@ from time import time
 from typing import ClassVar, cast
 
 from envyaml import EnvYAML
+from pydantic import ValidationError
 
 from mcc.cache import cache, cached, params_hash
 from mcc.db import ToolIndex
 from mcc.db.base import embed_batch
 from mcc.exec import _build_pyrunner_env
-from mcc.models import ToolModel
+from mcc.models import ToolModel, UnsafeTemplateError
 from mcc.settings import logger, settings
 
 
@@ -161,13 +162,33 @@ def load_file(path: str | Path) -> list[ToolModel]:
     )
     _fill_missing_metadata(entries, path)
 
-    # fromkeys deduplicates while preserving order
-    return [
-        ToolModel(
-            groups=list(dict.fromkeys(parent_groups + entry.pop("groups", []))), **entry
-        )
-        for entry in entries
-    ]
+    tools: list[ToolModel] = []
+    for entry in entries:
+        # fromkeys deduplicates while preserving order
+        groups = list(dict.fromkeys(parent_groups + entry.pop("groups", [])))
+        try:
+            tools.append(ToolModel(groups=groups, **entry))
+        except ValidationError as exc:
+            refusals = _unsafe_template_errors(exc)
+            # Anything besides a strict-mode refusal is a malformed tool: fail the load.
+            if exc.error_count() != len(refusals):
+                raise
+            # strict_template_safety refuses only the flagged tool; the rest of this
+            # file and the files after it still load.
+            logger.error(
+                "%s: refusing to load tool: %s", path, "; ".join(map(str, refusals))
+            )
+    return tools
+
+
+def _unsafe_template_errors(exc: ValidationError) -> list[UnsafeTemplateError]:
+    """The strict-mode template refusals among a ToolModel's validation errors."""
+    refusals: list[UnsafeTemplateError] = []
+    for error in exc.errors():
+        cause = (error.get("ctx") or {}).get("error")
+        if isinstance(cause, UnsafeTemplateError):
+            refusals.append(cause)
+    return refusals
 
 
 def _resolve_tool_files(path_str: str) -> list[Path] | list[str]:

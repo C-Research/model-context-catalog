@@ -226,8 +226,19 @@ class TestCanAccess:
         tool.key = ".".join(sorted(tool.groups) + [name])
         return tool
 
-    def test_empty_groups_no_user(self):
-        assert can_access(ANONYMOUS_USER, self._tool(groups=[])) is True
+    def test_empty_groups_anonymous_denied(self):
+        assert can_access(ANONYMOUS_USER, self._tool(groups=[])) is False
+
+    def test_public_tool_anonymous_denied(self):
+        assert can_access(ANONYMOUS_USER, self._tool(groups=["public"])) is False
+
+    def test_empty_groups_authenticated_allowed(self):
+        user = UserModel(username="alice", groups=[])
+        assert can_access(user, self._tool(groups=[])) is True
+
+    def test_public_tool_any_authenticated_user_allowed(self):
+        user = UserModel(username="alice", groups=[])
+        assert can_access(user, self._tool(groups=["public"])) is True
 
     def test_no_user_with_groups(self):
         assert can_access(ANONYMOUS_USER, self._tool(groups=["ops"])) is False
@@ -639,8 +650,8 @@ class TestClaimsOnlyUserAccess:
         assert user is not None
         assert can_access(user, self._tool(["ops"])) is True
 
-    async def test_no_matching_roles_public_only(self):
+    async def test_no_matching_roles_resolves_no_user(self):
         user = await self._resolve(["Acme Portal"])
         assert user is None
-        assert can_access(ANONYMOUS_USER, self._tool(["public"])) is True
+        assert can_access(ANONYMOUS_USER, self._tool(["public"])) is False
         assert can_access(ANONYMOUS_USER, self._tool(["osint"])) is False

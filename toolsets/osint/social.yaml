@@ -4,7 +4,7 @@ tools:
   - name: xquik_tweet_search
     curl: >-
       -H 'x-api-key: ${XQUIK_API_KEY}'
-      'https://xquik.com/api/v1/x/tweets/search?q={{ q | urlencode }}&queryType={{ query_type }}&limit={{ limit }}{% if cursor %}&cursor={{ cursor | urlencode }}{% endif %}'
+      'https://xquik.com/api/v1/x/tweets/search?q={{ q | urlencode }}&queryType={{ query_type | urlencode }}&limit={{ limit }}{% if cursor %}&cursor={{ cursor | urlencode }}{% endif %}'
     example: 'xquik_tweet_search(q="model context protocol", query_type="Latest", limit=20)'
     description: |
       Search X posts through Xquik's public REST API.

@@ -3,7 +3,7 @@ groups: [osint, environment]
 tools:
   - name: nasa_firms
     curl: >-
-      'https://firms.modaps.eosdis.nasa.gov/api/country/csv/${NASA_FIRMS_API_KEY}/{{ source }}/{{ country }}/{{ days }}'
+      'https://firms.modaps.eosdis.nasa.gov/api/country/csv/${NASA_FIRMS_API_KEY}/{{ source | urlencode }}/{{ country | urlencode }}/{{ days }}'
     example: 'nasa_firms(country="UKR", days=3)'
     description: |
       Retrieve active fire and thermal anomaly detections from NASA FIRMS (Fire Information for Resource Management System).

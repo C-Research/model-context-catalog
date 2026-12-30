@@ -24,8 +24,14 @@ from pydantic_core import ErrorDetails
 
 from mcc.context import CONTEXT_PARAM, UserModel, current_user_var
 from mcc.exec import _build_pyrunner_env, make_exec_callable, make_py_callable
-from mcc.settings import logger
-from mcc.template import jinja_env
+from mcc.settings import logger, settings
+from mcc.template import jinja_env, unsafe_template_params
+
+
+class UnsafeTemplateError(ValueError):
+    """A tool's shell template interpolates caller input unquoted while
+    `strict_template_safety` is on. The loader skips just that tool (pydantic
+    wraps this in a ValidationError, with it as the error's `ctx["error"]`)."""
 
 
 @dataclass
@@ -275,6 +281,42 @@ class ToolModel(BaseModel):
         if not self.name:
             # params explicitly declared; derive name from path string
             self.name = _name_from_fn_path(self.fn)
+        return self
+
+    @property
+    def unsafe_template_messages(self) -> list[str]:
+        """Findings from the shell-template safety check, empty when clean.
+
+        Covers the command of `exec`/`curl` tools and the `transform` pipeline
+        of any tool, since both are rendered with the caller's parameters and
+        run through a shell. A plain `fn` tool has no command, so only its
+        `transform` (if any) is checked. See mcc.template.unsafe_template_params.
+        """
+        param_types = {p.name: p.type for p in self.visible_params}
+        messages = []
+        if self.exec:
+            messages += unsafe_template_params(self.exec, param_types)
+        if self._resolved_transform:
+            messages += [
+                f"in `transform`: {message}"
+                for message in unsafe_template_params(self._resolved_transform, param_types)
+            ]
+        return messages
+
+    @model_validator(mode="after")
+    def check_template_safety(self):
+        """Warns (or, with `strict_template_safety`, refuses to load) when an
+        `exec`/`curl` command or a `transform` interpolates caller input into
+        the shell raw. Runs after `introspect` so an `fn` tool's parameters,
+        learned by introspection, are known."""
+        messages = self.unsafe_template_messages
+        if not messages:
+            return self
+        label = f"tool {self.name!r}: " if self.name else ""
+        if settings.get("strict_template_safety", False):
+            raise UnsafeTemplateError(label + "; ".join(messages))
+        for message in messages:
+            logger.warning("%s%s", label, message)
         return self
 
     @property

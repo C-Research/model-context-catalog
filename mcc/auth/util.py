@@ -1,4 +1,4 @@
-from mcc.auth.backend import get_user_context
+from mcc.auth.backend import get_user_context, is_dev_backend
 from mcc.auth.db import get_user_by_email, get_user_by_username
 from mcc.auth.keys import verify_api_key
 from mcc.context import UserModel
@@ -101,7 +101,41 @@ def _group_matches(pattern: str, groups: list[str]) -> bool:
 
 
 def can_access(user: UserModel, tool: ToolModel) -> bool:
-    """returns true if user can access tool"""
+    """Decides whether `user` may see and run `tool`.
+
+    This is the single access check behind every surface (MCP `search`,
+    `execute` and `describe_tools`, and the HTTP tool routes via
+    `ToolModel.allows`), so a rule added here applies everywhere.
+
+    Every tool requires an authenticated caller. The anonymous sentinel
+    (`ANONYMOUS_USER`: no credentials, invalid credentials, or a token with no
+    matching user record) is denied before anything else is considered,
+    including for `public` and group-less tools. Dev auth modes never produce
+    an anonymous caller, so they are unaffected.
+
+    For an authenticated user, access is granted by the first rule that
+    matches, checked in this order:
+
+    1. The tool is `public` or declares no groups: any authenticated user,
+       whatever their own groups. ("public" means "any authenticated user",
+       not "anyone".)
+    2. The user is an admin (member of the `admin` group): everything.
+    3. One of the user's groups matches the tool's groups, by exact tag or by
+       an `atlas.*`-style prefix pattern (see `_group_matches`).
+    4. The tool's key is in the user's explicit `tools` grants.
+
+    Args:
+        user: The resolved caller, or `ANONYMOUS_USER`.
+        tool: The tool being checked; `tool.groups` is its authored group list
+            and `tool.key` its fully qualified name.
+
+    Returns:
+        True if the caller may access the tool, False otherwise. Never raises;
+        each decision is logged at debug level with the rule that applied.
+    """
+    if user.is_anonymous:
+        logger.debug("access denied to %s: anonymous caller", tool.key)
+        return False
     if not tool.groups or "public" in tool.groups:
         logger.debug("access granted to %s: public tool", tool.key)
         return True
@@ -227,6 +261,20 @@ async def get_current_user() -> UserModel | None:
             email or claims.get("login"),
         )
     return None
+
+
+async def get_dev_user() -> UserModel | None:
+    """The user a dev auth mode resolves every request to, else None.
+
+    Dev modes (`dev-admin`, `dev-public`) have no tokens: they hand every
+    caller the first stored user in the mode's group, or a placeholder user.
+    HTTP routes resolve identity from API keys only, so they use this to give
+    dev mode the same never-anonymous behavior MCP gets from AuthMiddleware.
+    """
+    if not is_dev_backend():
+        return None
+    user = await get_user_context()
+    return user if isinstance(user, UserModel) else None
 
 
 async def get_user_by_key(

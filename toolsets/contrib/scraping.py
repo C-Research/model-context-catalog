@@ -1,5 +1,8 @@
 import asyncio
 
+from mcc.fetch_guard import FetchGuardError, parse_blocklist, validate_url
+from mcc.settings import settings
+
 _VALID_MODES = ("static", "js", "stealth")
 _MAX_CONCURRENCY = 5
 
@@ -24,6 +27,10 @@ async def scrape(
     anti-bot-detection evasion, e.g. for Cloudflare-protected pages). "js" and
     "stealth" require Chromium to be installed (playwright install chromium).
 
+    Only http and https URLs are fetched, and hosts that resolve into the
+    configured `fetch_blocklist` ranges are refused; a refused URL comes back as
+    an error string like any other failed page.
+
     Returns a dict keyed by URL. Each value is either a dict of field name to
     matched strings, or an error string if that page failed to fetch.
     """
@@ -37,6 +44,7 @@ async def scrape(
     if mode not in _VALID_MODES:
         raise ValueError(f"Unknown mode {mode!r}; expected one of {_VALID_MODES}")
 
+    blocklist = parse_blocklist(settings.get("fetch_blocklist", []))
     semaphore = asyncio.Semaphore(_MAX_CONCURRENCY)
     if mode == "static":
         caller = AsyncFetcher.get
@@ -47,6 +55,11 @@ async def scrape(
 
     async def fetch_one(url: str) -> tuple[str, dict[str, list[str]] | str]:
         async with semaphore:
+            try:
+                # DNS lookup blocks, so keep it off the event loop.
+                await asyncio.to_thread(validate_url, url, blocklist)
+            except FetchGuardError as exc:
+                return url, f"{type(exc).__name__}: {exc}"
             try:
                 page = await caller(url, timeout=timeout)
             except Exception as exc:  # noqa: BLE001

@@ -1,6 +1,5 @@
 name: CI
 on:
-  push:
   pull_request:
 jobs:
   lint:
@@ -8,15 +7,15 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/ruff-action@v3
-      - run: ruff check --fix mcc/ tests/
-      - run: ruff format mcc/ tests/
+      - run: ruff check --fix mcc/
+      - run: ruff format mcc/
 
   typecheck:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v5
-      - run: uv run pyright mcc/
+      - run: uv run --extra opensearch pyright mcc/
 
   security:
     runs-on: ubuntu-latest

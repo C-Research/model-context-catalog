@@ -73,9 +73,28 @@ def tool_list(long):
 
 @tool.command("reindex")
 def tool_reindex():
-    """Reload tool YAML files from disk and reindex them in Elasticsearch."""
-    asyncio.run(loader.reload())
+    """Reload tool YAML files from disk and reindex them in Elasticsearch.
+
+    Also reports `exec`/`curl` tools whose command templates interpolate caller
+    input without quoting. With `strict_template_safety` set, such a tool is
+    left out of the reload (an error is logged) and the rest still load.
+    """
+    try:
+        asyncio.run(loader.reload())
+    except ValueError as exc:  # includes pydantic ValidationError (a malformed tool)
+        err(f"reindex failed: {exc}")
+        return
+    flagged = 0
+    for tool_obj in loader.values():
+        for message in tool_obj.unsafe_template_messages:
+            flagged += 1
+            console.print(f"[yellow]warning:[/yellow] {tool_obj.key}: {message}")
     console.print(f"[green]Reindexed {len(loader)} tools.[/green]")
+    if flagged:
+        console.print(
+            f"[yellow]{flagged} template safety warning(s); "
+            "set strict_template_safety to refuse unsafe tools.[/yellow]"
+        )
 
 
 @tool.command()

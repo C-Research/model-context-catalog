@@ -2,7 +2,7 @@ env_file: osint.env
 groups: [osint,companies]
 tools:
   - name: opencorporates_search
-    curl: "https://api.opencorporates.com/v0.4/companies/search?q={{ q | urlencode }}{% if jurisdiction_code %}&jurisdiction_code={{ jurisdiction_code }}{% endif %}&per_page={{ per_page }}"
+    curl: "https://api.opencorporates.com/v0.4/companies/search?q={{ q | urlencode }}{% if jurisdiction_code %}&jurisdiction_code={{ jurisdiction_code | urlencode }}{% endif %}&per_page={{ per_page }}"
     example: 'opencorporates_search(q="Acme Corporation",jurisdiction_code="us_de")'
     description: |
       Search the OpenCorporates database of 200M+ company registrations worldwide.

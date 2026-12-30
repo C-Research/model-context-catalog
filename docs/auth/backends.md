@@ -37,7 +37,7 @@ default:
   auth: "dev-public"
 ```
 
-Useful for testing the public tool surface without granting admin access. Safe to use in production for fully public deployments.
+Useful for testing the public tool surface without granting admin access. Every request, over MCP and over the HTTP routes, resolves to that user, so no caller is anonymous and none gets a `401`. It is a development mode: anyone who can reach the server can call every `public` tool.
 
 ---
 
@@ -85,8 +85,9 @@ than its bound user; that is intentional.
   `mcc user key add --expires <days|never>`.
 - **No leakage into LLM context or logs.** Only the username appears in the
   resolved identity; the raw key and `Authorization` header are never logged.
-- **Hard 401.** A missing or invalid key is rejected at the transport layer and
-  never falls through to public-only access.
+- **Hard 401.** A missing or invalid key is rejected at the transport layer
+  (`/mcp`), and by each HTTP tool route (`/tools`, `/tools/{key}`, `/search`),
+  and never falls through to public-only access.
 
 !!! note "TLS is assumed"
     A key is a reusable bearer secret. MCC assumes HTTPS is terminated by your
@@ -414,7 +415,7 @@ groups:        ["osint.geo.*", "admin"]
 - `admin` is an ordinary group: `MCC:admin` grants admin, which bypasses every tool's group check. Anyone who can assign that role in the IdP can make someone an MCC admin.
 - Identity is the `email` claim, lowercased. Claim groups are applied only if `email_verified` is `true` (see `require_email_verified`).
 - **Union with the user store.** If a user record matches the email (or `login`), its groups and tools still apply and the claim groups are added. Without a record the username is the email and there are no per-user tool grants. If the user store is unreachable, claim groups still apply.
-- A caller with **no matching record and no matching roles** is anonymous (public tools only), and an INFO log line says why.
+- A caller with **no matching record and no matching roles** is anonymous and gets no tools (anonymous callers cannot use `public` tools either), and an INFO log line says why.
 
 ### Settings
 

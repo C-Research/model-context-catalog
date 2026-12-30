@@ -42,7 +42,7 @@ tools:
     curl: >-
       -X POST https://api.usaspending.gov/api/v2/search/spending_by_award/
       -H 'Content-Type: application/json'
-      -d '{"filters":{"keywords":["{{ keyword }}"],"award_type_codes":{{ award_types }}},"fields":["Award ID","Recipient Name","Award Amount","Awarding Agency","Award Type","Start Date","End Date","Description"],"limit":{{ limit }},"page":1}'
+      -d {{ ('{"filters":{"keywords":[' ~ (keyword | tojson) ~ '],"award_type_codes":' ~ award_types ~ '},"fields":["Award ID","Recipient Name","Award Amount","Awarding Agency","Award Type","Start Date","End Date","Description"],"limit":' ~ limit ~ ',"page":1}') | quote }}
     description: |
       Search USASpending.gov for federal contracts, grants, loans, and other awards.
       Returns JSON with recipient names, award amounts, agencies, and date ranges.
@@ -68,7 +68,7 @@ tools:
 
   - name: opensecrets_legislators
     curl: >-
-      'https://api.opensecrets.org/?method=getLegislators&id={{ state }}&output=json&apikey=${OPENSECRETS_API_KEY}'
+      'https://api.opensecrets.org/?method=getLegislators&id={{ state | urlencode }}&output=json&apikey=${OPENSECRETS_API_KEY}'
     example: 'opensecrets_legislators(state="CA")'
     description: |
       Retrieve a list of current US legislators for a given state from OpenSecrets.
@@ -83,7 +83,7 @@ tools:
 
   - name: opensecrets_contributions
     curl: >-
-      'https://api.opensecrets.org/?method=candContrib&cid={{ cid }}&cycle={{ cycle }}&output=json&apikey=${OPENSECRETS_API_KEY}'
+      'https://api.opensecrets.org/?method=candContrib&cid={{ cid | urlencode }}&cycle={{ cycle | urlencode }}&output=json&apikey=${OPENSECRETS_API_KEY}'
     example: 'opensecrets_contributions(cid="N00007360")'
     description: |
       Retrieve top campaign contributors for a US candidate by CRP ID and election cycle.

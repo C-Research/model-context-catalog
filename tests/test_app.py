@@ -19,6 +19,15 @@ from mcc.loader import loader
 from mcc.settings import settings as real_settings
 
 
+@pytest.fixture(autouse=True)
+def authenticated_caller():
+    """MCP tool calls need an authenticated caller (anonymous gets no tools), so
+    tests run as a plain user; tests of anonymous behavior set ANONYMOUS_USER."""
+    token = current_user_var.set(UserModel(username="tester"))
+    yield
+    current_user_var.reset(token)
+
+
 def _with_state(ctx, session="s1"):
     """Back a mock ctx with an in-memory, session-scoped state store mirroring
     FastMCP's key prefixing (`{session_id}:{key}`), so execute() and the session
@@ -86,7 +95,7 @@ class TestSearch:
         result = await search("zzz_nonexistent", min_score=999.0)
         assert result.startswith("No tools matched your query.")
 
-    async def test_grouped_tool_inaccessible_anonymous(self, load_fixture):
+    async def test_grouped_tool_inaccessible_without_group(self, load_fixture):
         load_fixture("tools_grouped.yaml")
         await loader.save()
         result = await search("echo")
@@ -102,7 +111,7 @@ class TestSearchAudit:
         assert len(docs) == 1
         doc = docs[0]
         assert doc["query"] == "echo"
-        assert doc["username"] == "anonymous"
+        assert doc["username"] == "tester"
         assert "echo=" in doc["results"]
         # Only key/score-derived fields ever reach the record -- no
         # signature/description/params field exists on the doc at all.
@@ -221,7 +230,7 @@ class TestDescribeTools:
         result = await describe_tools()
         assert result.startswith("## echo\n")
 
-    async def test_grouped_tools_inaccessible_anonymous(self, load_fixture):
+    async def test_grouped_tools_inaccessible_without_group(self, load_fixture):
         load_fixture("tools_grouped.yaml")
         result = await describe_tools()
         assert result == "No tools available."
@@ -397,7 +406,7 @@ class TestWhoamiCache:
 # Anonymous context assembled by execute() for every TestExecuteCache test below
 # (no current_user_var set, no stored session vars) — must match the same
 # {"user": ..., ...} shape assemble_context(None, None) produces.
-_ANON_CONTEXT = {"user": "anonymous"}
+_CALLER_CONTEXT = {"user": "tester", "groups": [], "tools": []}  # authenticated_caller fixture
 
 
 class TestExecuteCache:
@@ -411,7 +420,7 @@ class TestExecuteCache:
         assert result1 == ["hi"]
         cache_key = (
             f"exec:echo:{params_hash({'message': 'hi'})}:"
-            f"{params_hash(_ANON_CONTEXT)}"
+            f"{params_hash(_CALLER_CONTEXT)}"
         )
         await cache.set(cache_key, "sentinel", expire=60)
         result2 = await execute(ctx, "echo", {"message": "hi"})
@@ -427,7 +436,7 @@ class TestExecuteCache:
         assert result[0] != 0
         cache_key = (
             f"exec:always_fails:{params_hash({'msg': 'boom'})}:"
-            f"{params_hash(_ANON_CONTEXT)}"
+            f"{params_hash(_CALLER_CONTEXT)}"
         )
         assert await cache.get(cache_key, default=None) is None
 
@@ -437,7 +446,7 @@ class TestExecuteCache:
         await execute(ctx, "echo", {"message": "ok"})
         cache_key = (
             f"exec:echo:{params_hash({'message': 'ok'})}:"
-            f"{params_hash(_ANON_CONTEXT)}"
+            f"{params_hash(_CALLER_CONTEXT)}"
         )
         assert await cache.get(cache_key, default=None) == ["ok"]
 
@@ -449,7 +458,7 @@ class TestExecuteCache:
         assert result1 == ["hi"]
         cache_key = (
             f"exec:echo:{params_hash({'message': 'hi'})}:"
-            f"{params_hash(_ANON_CONTEXT)}"
+            f"{params_hash(_CALLER_CONTEXT)}"
         )
         await cache.set(cache_key, "sentinel", expire=60)
         result2 = await execute(ctx, "echo", {"message": "hi"})
@@ -913,3 +922,33 @@ class TestCachedShouldCache:
         await cached(key, compute, 60, should_cache=lambda v: True)
         await cached(key, compute, 60, should_cache=lambda v: True)
         assert calls == 1
+
+
+class TestAnonymousCallersGetNoTools:
+    """Every tool, `public` ones included, requires an authenticated caller."""
+
+    @pytest.fixture(autouse=True)
+    def anonymous_caller(self):
+        token = current_user_var.set(ANONYMOUS_USER)
+        yield
+        current_user_var.reset(token)
+
+    async def test_search_finds_no_public_tool(self, load_fixture):
+        load_fixture("tools_public.yaml", "tools_ungrouped.yaml")
+        await loader.save()
+        result = await search("echo")
+        assert result.startswith("No tools matched your query.")
+
+    async def test_describe_tools_lists_nothing(self, load_fixture):
+        load_fixture("tools_public.yaml", "tools_ungrouped.yaml")
+        assert await describe_tools() == "No tools available."
+
+    async def test_execute_denies_public_tool(self, load_fixture):
+        load_fixture("tools_public.yaml")
+        result = await execute(_ctx_raises(), "public.echo", {"message": "hi"})
+        assert result != ["hi"]
+
+    async def test_execute_denies_group_less_tool(self, load_fixture):
+        load_fixture("tools_ungrouped.yaml")
+        result = await execute(_ctx_raises(), "echo", {"message": "hi"})
+        assert result != ["hi"]
